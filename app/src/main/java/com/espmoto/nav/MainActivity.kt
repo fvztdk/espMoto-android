@@ -154,6 +154,10 @@ private fun EspMotoNavScreen(isFreshLaunch: Boolean) {
     val bleStatusMsg by EspMotoBleClient.statusMessage.collectAsState()
     val pairedDevice by EspMotoBleClient.pairedDevice.collectAsState()
     val autoReconnectEnabled by EspMotoBleClient.autoReconnectEnabled.collectAsState()
+    val obdAdapterStatus by EspMotoBleClient.obdAdapterStatus.collectAsState()
+    val obdScanResults by EspMotoBleClient.obdScanResults.collectAsState()
+    val isObdScanning by EspMotoBleClient.isObdScanning.collectAsState()
+    val obdPairingSupported by EspMotoBleClient.obdPairingSupported.collectAsState()
     val navState by NavigationController.uiState.collectAsState()
     val obdProfile by ObdConfigStore.profile.collectAsState()
     val soundWarningsEnabled by HelmetAudioAlerts.soundEnabled.collectAsState()
@@ -367,6 +371,12 @@ private fun EspMotoNavScreen(isFreshLaunch: Boolean) {
                 ObdConfigScreen(
                     profile = obdProfile,
                     bleConnected = connState == EspMotoBleClient.ConnectionState.CONNECTED,
+                    obdAdapterStatus = obdAdapterStatus,
+                    obdPairingSupported = obdPairingSupported,
+                    onOpenObdPairing = {
+                        selectedTab = 2
+                        configSubScreen = ConfigSubScreen.OBD_CONNECTION
+                    },
                     onProfileChange = { /* StateFlow updated in ObdConfigStore */ }
                 )
             } else if (selectedTab == 2) {
@@ -377,6 +387,10 @@ private fun EspMotoNavScreen(isFreshLaunch: Boolean) {
                     bleStatusMsg = bleStatusMsg,
                     pairedDevice = pairedDevice,
                     autoReconnectEnabled = autoReconnectEnabled,
+                    obdAdapterStatus = obdAdapterStatus,
+                    obdScanResults = obdScanResults,
+                    isObdScanning = isObdScanning,
+                    obdPairingSupported = obdPairingSupported,
                     isIgnoringBatteryOpt = isIgnoringBatteryOpt,
                     soundWarningsEnabled = soundWarningsEnabled,
                     devModeUnlocked = devModeUnlocked,
@@ -392,6 +406,13 @@ private fun EspMotoNavScreen(isFreshLaunch: Boolean) {
                             requestBlePermissionsAndConnect()
                         }
                     },
+                    onStartObdScan = { includeAll -> EspMotoBleClient.startObdScan(includeAll) },
+                    onStopObdScan = { EspMotoBleClient.stopObdScan() },
+                    onPairObdAdapter = { device, pin, requireBond ->
+                        EspMotoBleClient.pairObdAdapter(device, pin, requireBond)
+                    },
+                    onUnpairObdAdapter = { EspMotoBleClient.unpairObdAdapter() },
+                    onReconnectObdAdapter = { EspMotoBleClient.reconnectObdAdapter() },
                     onRequestBatteryOpt = { requestBatteryOptimization() },
                     onToggleSoundWarnings = { enabled ->
                         HelmetAudioAlerts.setEnabled(context, enabled, playPreview = enabled)

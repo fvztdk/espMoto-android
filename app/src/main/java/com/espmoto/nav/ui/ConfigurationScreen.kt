@@ -45,7 +45,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.espmoto.nav.ble.EspMotoBleClient
+import com.espmoto.nav.ble.ObdAdapterStatus
+import com.espmoto.nav.ble.ObdLinkState
 import com.espmoto.nav.ble.PairedDevice
+import com.espmoto.nav.ble.ScannedObdDevice
 
 private val BgDark = Color(0xFF0D0F14)
 private val SurfaceDark = Color(0xFF161A22)
@@ -57,7 +60,7 @@ private val StatusGreen = Color(0xFF00E676)
 private val StatusAmber = Color(0xFFFFB300)
 private val StatusRed = Color(0xFFFF1744)
 
-enum class ConfigSubScreen { ROOT, ESP32_CONNECTION }
+enum class ConfigSubScreen { ROOT, ESP32_CONNECTION, OBD_CONNECTION }
 
 @Composable
 fun ConfigurationScreen(
@@ -67,6 +70,10 @@ fun ConfigurationScreen(
     bleStatusMsg: String,
     pairedDevice: PairedDevice?,
     autoReconnectEnabled: Boolean,
+    obdAdapterStatus: ObdAdapterStatus,
+    obdScanResults: List<ScannedObdDevice>,
+    isObdScanning: Boolean,
+    obdPairingSupported: Boolean,
     isIgnoringBatteryOpt: Boolean,
     soundWarningsEnabled: Boolean,
     devModeUnlocked: Boolean,
@@ -77,6 +84,11 @@ fun ConfigurationScreen(
     onScanQrClick: () -> Unit,
     onUnpairClick: () -> Unit,
     onToggleAutoReconnect: (Boolean) -> Unit,
+    onStartObdScan: (Boolean) -> Unit,
+    onStopObdScan: () -> Unit,
+    onPairObdAdapter: (ScannedObdDevice, String, Boolean) -> Unit,
+    onUnpairObdAdapter: () -> Unit,
+    onReconnectObdAdapter: () -> Unit,
     onRequestBatteryOpt: () -> Unit,
     onToggleSoundWarnings: (Boolean) -> Unit,
     onTestSound: () -> Unit,
@@ -89,11 +101,14 @@ fun ConfigurationScreen(
             connState = connState,
             pairedDevice = pairedDevice,
             autoReconnectEnabled = autoReconnectEnabled,
+            obdAdapterStatus = obdAdapterStatus,
+            obdPairingSupported = obdPairingSupported,
             soundWarningsEnabled = soundWarningsEnabled,
             devModeUnlocked = devModeUnlocked,
             gpsSimulationEnabled = gpsSimulationEnabled,
             appVersion = appVersion,
             onOpenEsp32Connection = { onOpenSubScreen(ConfigSubScreen.ESP32_CONNECTION) },
+            onOpenObdConnection = { onOpenSubScreen(ConfigSubScreen.OBD_CONNECTION) },
             onToggleSoundWarnings = onToggleSoundWarnings,
             onTestSound = onTestSound,
             onUnlockDeveloperMode = onUnlockDeveloperMode,
@@ -115,6 +130,21 @@ fun ConfigurationScreen(
             onToggleAutoReconnect = onToggleAutoReconnect,
             onRequestBatteryOpt = onRequestBatteryOpt
         )
+
+        ConfigSubScreen.OBD_CONNECTION -> ObdConnectionSubScreen(
+            connState = connState,
+            obdAdapterStatus = obdAdapterStatus,
+            obdScanResults = obdScanResults,
+            isObdScanning = isObdScanning,
+            obdPairingSupported = obdPairingSupported,
+            onBack = { onOpenSubScreen(ConfigSubScreen.ROOT) },
+            onOpenEsp32Connection = { onOpenSubScreen(ConfigSubScreen.ESP32_CONNECTION) },
+            onStartObdScan = onStartObdScan,
+            onStopObdScan = onStopObdScan,
+            onPairObdAdapter = onPairObdAdapter,
+            onUnpairObdAdapter = onUnpairObdAdapter,
+            onReconnectObdAdapter = onReconnectObdAdapter
+        )
     }
 }
 
@@ -123,11 +153,14 @@ private fun ConfigurationRootContent(
     connState: EspMotoBleClient.ConnectionState,
     pairedDevice: PairedDevice?,
     autoReconnectEnabled: Boolean,
+    obdAdapterStatus: ObdAdapterStatus,
+    obdPairingSupported: Boolean,
     soundWarningsEnabled: Boolean,
     devModeUnlocked: Boolean,
     gpsSimulationEnabled: Boolean,
     appVersion: String,
     onOpenEsp32Connection: () -> Unit,
+    onOpenObdConnection: () -> Unit,
     onToggleSoundWarnings: (Boolean) -> Unit,
     onTestSound: () -> Unit,
     onUnlockDeveloperMode: () -> Unit,
@@ -154,6 +187,10 @@ private fun ConfigurationRootContent(
         EspMotoBleClient.ConnectionState.DISCONNECTED ->
             if (pairedDevice != null) "Disconnected • ${pairedDevice.mac}" else "Not paired • Tap to scan QR"
     }
+
+    val espConnected = connState == EspMotoBleClient.ConnectionState.CONNECTED
+    val obdDotColor = obdStatusDotColor(espConnected, obdPairingSupported, obdAdapterStatus)
+    val obdSummary = obdConciseSummary(espConnected, obdPairingSupported, obdAdapterStatus)
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -240,6 +277,64 @@ private fun ConfigurationRootContent(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium
                         )
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Text(
+                        text = "›",
+                        color = TextMuted,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        item {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = SurfaceDark,
+                border = BorderStroke(1.dp, SurfaceBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenObdConnection)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "OBD Bluetooth Adapter",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(obdDotColor)
+                            )
+                            Text(
+                                text = obdSummary,
+                                color = TextSilver,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.width(8.dp))
@@ -914,6 +1009,420 @@ private fun Esp32ConnectionSubScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showUnpairDialog = false }) {
+                    Text("Cancel", color = TextSilver)
+                }
+            }
+        )
+    }
+}
+
+internal fun obdStatusDotColor(
+    espConnected: Boolean,
+    obdPairingSupported: Boolean,
+    status: ObdAdapterStatus
+): Color {
+    if (!espConnected) return TextMuted
+    if (!obdPairingSupported) return StatusAmber
+    return when (status.state) {
+        ObdLinkState.READY -> StatusGreen
+        ObdLinkState.ERROR -> StatusRed
+        ObdLinkState.SCANNING,
+        ObdLinkState.CONNECTING,
+        ObdLinkState.BONDING,
+        ObdLinkState.DISCOVERING,
+        ObdLinkState.INIT_ELM,
+        ObdLinkState.BACKOFF -> StatusAmber
+        ObdLinkState.UNPAIRED -> TextMuted
+    }
+}
+
+internal fun obdConciseSummary(
+    espConnected: Boolean,
+    obdPairingSupported: Boolean,
+    status: ObdAdapterStatus
+): String {
+    if (!espConnected) return "Connect ESP32 first"
+    if (!obdPairingSupported) return "ESP32 firmware update needed"
+    val adapterName = status.name.ifBlank { status.mac }.ifBlank { "OBD Adapter" }
+    return when (status.state) {
+        ObdLinkState.UNPAIRED -> "Not paired • Tap to pair"
+        ObdLinkState.SCANNING -> "Scanning..."
+        ObdLinkState.CONNECTING -> "Connecting..."
+        ObdLinkState.BONDING -> "Pairing / bonding..."
+        ObdLinkState.DISCOVERING -> "Discovering services..."
+        ObdLinkState.INIT_ELM -> "Initializing ELM327..."
+        ObdLinkState.BACKOFF -> "Waiting to retry..."
+        ObdLinkState.ERROR -> "Error • ${status.lastError.ifBlank { "Tap for details" }}"
+        ObdLinkState.READY -> {
+            val voltSuffix = if (status.voltage.isNotBlank()) " (${status.voltage})" else ""
+            "Ready • $adapterName$voltSuffix"
+        }
+    }
+}
+
+@Composable
+private fun ObdConnectionSubScreen(
+    connState: EspMotoBleClient.ConnectionState,
+    obdAdapterStatus: ObdAdapterStatus,
+    obdScanResults: List<ScannedObdDevice>,
+    isObdScanning: Boolean,
+    obdPairingSupported: Boolean,
+    onBack: () -> Unit,
+    onOpenEsp32Connection: () -> Unit,
+    onStartObdScan: (Boolean) -> Unit,
+    onStopObdScan: () -> Unit,
+    onPairObdAdapter: (ScannedObdDevice, String, Boolean) -> Unit,
+    onUnpairObdAdapter: () -> Unit,
+    onReconnectObdAdapter: () -> Unit
+) {
+    var showScannerDialog by remember { mutableStateOf(false) }
+    var showForgetDialog by remember { mutableStateOf(false) }
+
+    val espConnected = (connState == EspMotoBleClient.ConnectionState.CONNECTED)
+    val dotColor = obdStatusDotColor(espConnected, obdPairingSupported, obdAdapterStatus)
+
+    val stageTitle = when {
+        !espConnected -> "ESP32 Not Connected"
+        !obdPairingSupported -> "Firmware Update Required"
+        else -> when (obdAdapterStatus.state) {
+            ObdLinkState.UNPAIRED -> "Not Paired"
+            ObdLinkState.SCANNING -> "Scanning for Adapters..."
+            ObdLinkState.CONNECTING -> "Connecting to Adapter..."
+            ObdLinkState.BONDING -> "Bonding / Authenticating..."
+            ObdLinkState.DISCOVERING -> "Discovering UART Services..."
+            ObdLinkState.INIT_ELM -> "Initializing ELM327..."
+            ObdLinkState.READY -> "Ready"
+            ObdLinkState.BACKOFF -> "Waiting to Retry..."
+            ObdLinkState.ERROR -> "Connection Error"
+        }
+    }
+
+    val diagnosticsLine = listOf(
+        obdAdapterStatus.elmVersion,
+        obdAdapterStatus.voltage,
+        obdAdapterStatus.protocol
+    ).filter { it.isNotBlank() }.joinToString(" • ")
+
+    val friendlyError = obdAdapterStatus.friendlyError()
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = SurfaceDark,
+                border = BorderStroke(1.dp, SurfaceBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = BgDark,
+                        border = BorderStroke(1.dp, SurfaceBorder),
+                        modifier = Modifier.clickable(onClick = onBack)
+                    ) {
+                        Text(
+                            text = "‹ Configuration",
+                            color = TextSilver,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    Text(
+                        text = "OBD BLUETOOTH ADAPTER",
+                        color = EspMotoOrange,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.7.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        item {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = SurfaceDark,
+                border = BorderStroke(1.dp, SurfaceBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                        )
+                        Text(
+                            text = stageTitle,
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (!espConnected) {
+                        Text(
+                            text = "Connect to your espMoto ESP32 first to scan, pair, or check the OBD-II Bluetooth adapter.",
+                            color = TextSilver,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
+                        )
+
+                        Button(
+                            onClick = onOpenEsp32Connection,
+                            colors = ButtonDefaults.buttonColors(containerColor = EspMotoOrange),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                        ) {
+                            Text(
+                                text = "Open ESP32 Connection",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    } else if (!obdPairingSupported) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = BgDark,
+                            border = BorderStroke(1.dp, StatusAmber.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Update ESP32 firmware to enable OBD adapter pairing.",
+                                color = StatusAmber,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = BgDark,
+                            border = BorderStroke(1.dp, SurfaceBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (obdAdapterStatus.isPaired) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Paired OBD Adapter",
+                                            color = TextMuted,
+                                            fontSize = 10.sp
+                                        )
+                                        if (obdAdapterStatus.bonded) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .background(
+                                                        color = StatusGreen.copy(alpha = 0.16f),
+                                                        shape = RoundedCornerShape(4.dp)
+                                                    )
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "BONDED",
+                                                    color = StatusGreen,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    val displayName = obdAdapterStatus.name.ifBlank { "Unnamed Adapter" }
+                                    Text(
+                                        text = "$displayName • ${obdAdapterStatus.mac}",
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+
+                                    if (diagnosticsLine.isNotBlank()) {
+                                        Text(
+                                            text = diagnosticsLine,
+                                            color = StatusGreen,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = "No OBD Bluetooth adapter paired yet. Turn your bike ignition ON and tap below to scan for your ELM327 adapter.",
+                                        color = TextMuted,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!friendlyError.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = StatusRed.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, StatusRed.copy(alpha = 0.65f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = friendlyError,
+                                    color = StatusRed,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+
+                        if (!obdAdapterStatus.isPaired) {
+                            Button(
+                                onClick = { showScannerDialog = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = EspMotoOrange),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(42.dp)
+                            ) {
+                                Text(
+                                    text = "Scan & Pair OBD Adapter",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        } else {
+                            Button(
+                                onClick = onReconnectObdAdapter,
+                                colors = ButtonDefaults.buttonColors(containerColor = EspMotoOrange),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(42.dp)
+                            ) {
+                                Text(
+                                    text = "Reconnect",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { showScannerDialog = true },
+                                    border = BorderStroke(1.dp, EspMotoOrange),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(38.dp)
+                                ) {
+                                    Text(
+                                        text = "Change Adapter",
+                                        color = EspMotoOrange,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = { showForgetDialog = true },
+                                    border = BorderStroke(1.dp, StatusRed.copy(alpha = 0.7f)),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(38.dp)
+                                ) {
+                                    Text(
+                                        text = "Forget Adapter",
+                                        color = StatusRed,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item { Spacer(modifier = Modifier.height(12.dp)) }
+    }
+
+    if (showScannerDialog && espConnected && obdPairingSupported) {
+        ObdAdapterScannerDialog(
+            scanResults = obdScanResults,
+            isScanning = isObdScanning,
+            onStartScan = onStartObdScan,
+            onStopScan = onStopObdScan,
+            onPairDevice = onPairObdAdapter,
+            onDismiss = { showScannerDialog = false }
+        )
+    }
+
+    if (showForgetDialog) {
+        AlertDialog(
+            onDismissRequest = { showForgetDialog = false },
+            containerColor = SurfaceDark,
+            title = {
+                Text(
+                    text = "Forget OBD Adapter?",
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "This removes the saved OBD-II adapter from your ESP32. You will need to scan and pair an adapter again for live telemetry.",
+                    color = TextSilver,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showForgetDialog = false
+                        onUnpairObdAdapter()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = StatusRed)
+                ) {
+                    Text("Forget", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showForgetDialog = false }) {
                     Text("Cancel", color = TextSilver)
                 }
             }

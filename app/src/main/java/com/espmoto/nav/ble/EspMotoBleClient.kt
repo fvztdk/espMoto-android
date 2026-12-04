@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.BluetoothLeScanner
@@ -33,6 +34,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 object EspMotoBleClient {
@@ -62,11 +66,28 @@ object EspMotoBleClient {
     private val _autoReconnectEnabled = MutableStateFlow(true)
     val autoReconnectEnabled: StateFlow<Boolean> = _autoReconnectEnabled
 
+    private val _obdAdapterStatus = MutableStateFlow(ObdAdapterStatus())
+    val obdAdapterStatus: StateFlow<ObdAdapterStatus> = _obdAdapterStatus
+
+    private val _obdScanResults = MutableStateFlow<List<ScannedObdDevice>>(emptyList())
+    val obdScanResults: StateFlow<List<ScannedObdDevice>> = _obdScanResults
+
+    private val _isObdScanning = MutableStateFlow(false)
+    val isObdScanning: StateFlow<Boolean> = _isObdScanning
+
+    private val _obdPairingSupported = MutableStateFlow(false)
+    val obdPairingSupported: StateFlow<Boolean> = _obdPairingSupported
+
     private var gatt: BluetoothGatt? = null
     private var navChar: BluetoothGattCharacteristic? = null
     private var obdConfigChar: BluetoothGattCharacteristic? = null
     private var pairChar: BluetoothGattCharacteristic? = null
     private var simObdChar: BluetoothGattCharacteristic? = null
+    private var obdPairCtrlChar: BluetoothGattCharacteristic? = null
+    private var obdPairEvtChar: BluetoothGattCharacteristic? = null
+    private val gattWriteMutex = Mutex()
+    private val postAuthFinalized = AtomicBoolean(false)
+    private var cccdFallbackRunnable: Runnable? = null
     private var negotiatedMtu: Int = 23
     private var adapter: BluetoothAdapter? = null
     private var activeScanner: BluetoothLeScanner? = null
@@ -633,10 +654,18 @@ object EspMotoBleClient {
     }
 
     private fun clearCharacteristics() {
+        cccdFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+        cccdFallbackRunnable = null
+        postAuthFinalized.set(false)
         navChar = null
         obdConfigChar = null
         pairChar = null
         simObdChar = null
+        obdPairCtrlChar = null
+        obdPairEvtChar = null
+        _obdPairingSupported.value = false
+        _isObdScanning.value = false
+        _obdScanResults.value = emptyList()
         negotiatedMtu = 23
     }
 
@@ -713,32 +742,167 @@ object EspMotoBleClient {
         val chunkSize = (negotiatedMtu - 3).coerceIn(20, 480)
 
         scope.launch {
-            var offset = 0
-            while (offset < bytes.size) {
-                if (synchronized(gattLock) { gatt !== currentGatt }) break
-                val end = (offset + chunkSize).coerceAtMost(bytes.size)
-                val chunk = bytes.copyOfRange(offset, end)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    currentGatt.writeCharacteristic(
-                        char,
-                        chunk,
-                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-                    )
-                } else {
-                    @Suppress("DEPRECATION")
-                    char.value = chunk
-                    @Suppress("DEPRECATION")
-                    char.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-                    @Suppress("DEPRECATION")
-                    currentGatt.writeCharacteristic(char)
+            gattWriteMutex.withLock {
+                var offset = 0
+                while (offset < bytes.size) {
+                    if (synchronized(gattLock) { gatt !== currentGatt }) break
+                    val end = (offset + chunkSize).coerceAtMost(bytes.size)
+                    val chunk = bytes.copyOfRange(offset, end)
+                    writeCharacteristicNoResponse(currentGatt, char, chunk)
+                    offset = end
+                    if (offset < bytes.size) {
+                        kotlinx.coroutines.delay(30)
+                    }
                 }
-                offset = end
-                if (offset < bytes.size) {
-                    kotlinx.coroutines.delay(25)
-                }
+                kotlinx.coroutines.delay(30)
             }
         }
         return true
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun sendObdPairControl(bytes: ByteArray): Boolean {
+        val currentGatt = synchronized(gattLock) { gatt } ?: return false
+        val char = obdPairCtrlChar ?: return false
+        scope.launch {
+            gattWriteMutex.withLock {
+                if (synchronized(gattLock) { gatt !== currentGatt }) return@withLock
+                writeCharacteristicNoResponse(currentGatt, char, bytes)
+                kotlinx.coroutines.delay(30)
+            }
+        }
+        return true
+    }
+
+    fun startObdScan(includeAll: Boolean = false): Boolean {
+        _obdScanResults.value = emptyList()
+        val sent = sendObdPairControl(ObdPairingCodec.encodeScanStart(includeAll))
+        _isObdScanning.value = sent
+        return sent
+    }
+
+    fun stopObdScan(): Boolean {
+        _isObdScanning.value = false
+        return sendObdPairControl(ObdPairingCodec.encodeScanStop())
+    }
+
+    fun pairObdAdapter(
+        device: ScannedObdDevice,
+        pin: String = "",
+        requireBond: Boolean = false
+    ): Boolean {
+        _isObdScanning.value = false
+        return sendObdPairControl(
+            ObdPairingCodec.encodePair(
+                mac = device.mac,
+                addrType = device.addrType,
+                name = device.name,
+                pin = pin,
+                requireBond = requireBond
+            )
+        )
+    }
+
+    fun unpairObdAdapter(): Boolean =
+        sendObdPairControl(ObdPairingCodec.encodeUnpair())
+
+    fun reconnectObdAdapter(): Boolean =
+        sendObdPairControl(ObdPairingCodec.encodeReconnect())
+
+    fun requestObdStatus(): Boolean =
+        sendObdPairControl(ObdPairingCodec.encodeStatus())
+
+    private fun handleObdPairEvent(bytes: ByteArray) {
+        when (val event = ObdPairingCodec.parseEvent(bytes)) {
+            is ObdPairingEvent.Status -> {
+                _obdAdapterStatus.value = event.status
+                _isObdScanning.value = (event.status.state == ObdLinkState.SCANNING)
+            }
+            is ObdPairingEvent.Device -> {
+                val macKey = event.device.mac.uppercase(Locale.US)
+                val updated = (_obdScanResults.value.filterNot { it.mac.equals(macKey, ignoreCase = true) } +
+                    event.device.copy(mac = macKey))
+                    .sortedWith(
+                        compareByDescending<ScannedObdDevice> { it.likelyObd }
+                            .thenByDescending { it.rssi }
+                    )
+                _obdScanResults.value = updated
+            }
+            is ObdPairingEvent.ScanStart -> {
+                _isObdScanning.value = true
+                _obdScanResults.value = emptyList()
+            }
+            is ObdPairingEvent.ScanDone -> {
+                _isObdScanning.value = false
+            }
+            null -> Unit
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun completePostAuthSetup(g: BluetoothGatt, pairedAuth: Boolean) {
+        synchronized(gattLock) {
+            if (gatt !== g) return
+        }
+        val evtChar = obdPairEvtChar
+        val cccd = evtChar?.getDescriptor(BleProtocol.CCCD_UUID)
+        if (evtChar != null) {
+            g.setCharacteristicNotification(evtChar, true)
+            if (cccd != null) {
+                cccdFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+                val fallback = Runnable {
+                    synchronized(gattLock) {
+                        if (gatt !== g) return@Runnable
+                    }
+                    finalizeConnectedSession(g, pairedAuth)
+                }
+                cccdFallbackRunnable = fallback
+                mainHandler.postDelayed(fallback, 1500L)
+
+                val writeStarted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    g.writeDescriptor(
+                        cccd,
+                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                    ) == BluetoothGatt.GATT_SUCCESS
+                } else {
+                    @Suppress("DEPRECATION")
+                    cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                    @Suppress("DEPRECATION")
+                    g.writeDescriptor(cccd)
+                }
+                if (!writeStarted) {
+                    cccdFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+                    cccdFallbackRunnable = null
+                    finalizeConnectedSession(g, pairedAuth)
+                }
+                return
+            }
+        }
+        finalizeConnectedSession(g, pairedAuth)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun finalizeConnectedSession(g: BluetoothGatt, pairedAuth: Boolean) {
+        synchronized(gattLock) {
+            if (gatt !== g) return
+        }
+        if (!postAuthFinalized.compareAndSet(false, true)) return
+        cccdFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+        cccdFallbackRunnable = null
+
+        val devName = runCatching { g.device.name }.getOrNull() ?: BleProtocol.DEVICE_NAME
+        _state.value = ConnectionState.CONNECTED
+        _statusMessage.value = if (pairedAuth) {
+            "Paired & connected to $devName"
+        } else {
+            "Connected to $devName"
+        }
+        HelmetAudioAlerts.playBleConnected()
+        _lastPacket.value?.let { sendNavPacket(it) }
+        appContext?.let { ctx ->
+            sendObdConfig(ObdConfigStore.load(ctx))
+        }
+        requestObdStatus()
     }
 
     private val gattCallback = object : BluetoothGattCallback() {
@@ -748,6 +912,7 @@ object EspMotoBleClient {
                 synchronized(gattLock) {
                     if (gatt !== g) return
                 }
+                postAuthFinalized.set(false)
                 cancelTimers()
                 reconnectAttemptCount = 0
                 _state.value = ConnectionState.CONNECTING
@@ -841,11 +1006,17 @@ object EspMotoBleClient {
             val discoveredCfgChar = service?.getCharacteristic(BleProtocol.OBD_CONFIG_CHAR_UUID)
             val discoveredPairChar = service?.getCharacteristic(BleProtocol.PAIR_CHAR_UUID)
             val discoveredSimObdChar = service?.getCharacteristic(BleProtocol.SIM_OBD_CHAR_UUID)
+            val discoveredPairCtrlChar = service?.getCharacteristic(BleProtocol.OBD_PAIR_CTRL_CHAR_UUID)
+            val discoveredPairEvtChar = service?.getCharacteristic(BleProtocol.OBD_PAIR_EVT_CHAR_UUID)
             if (discoveredChar != null) {
                 navChar = discoveredChar
                 obdConfigChar = discoveredCfgChar
                 pairChar = discoveredPairChar
                 simObdChar = discoveredSimObdChar
+                obdPairCtrlChar = discoveredPairCtrlChar
+                obdPairEvtChar = discoveredPairEvtChar
+                _obdPairingSupported.value =
+                    (discoveredPairCtrlChar != null && discoveredPairEvtChar != null)
 
                 if (discoveredPairChar != null) {
                     val paired = _pairedDevice.value ?: appContext?.let { PairingStore.load(it) }
@@ -878,14 +1049,7 @@ object EspMotoBleClient {
                     return
                 }
 
-                val devName = runCatching { g.device.name }.getOrNull() ?: BleProtocol.DEVICE_NAME
-                _state.value = ConnectionState.CONNECTED
-                _statusMessage.value = "Connected to $devName"
-                HelmetAudioAlerts.playBleConnected()
-                _lastPacket.value?.let { sendNavPacket(it) }
-                appContext?.let { ctx ->
-                    sendObdConfig(ObdConfigStore.load(ctx))
-                }
+                completePostAuthSetup(g, pairedAuth = false)
             } else {
                 _statusMessage.value = "Nav characteristic not found on device"
                 g.disconnect()
@@ -903,19 +1067,58 @@ object EspMotoBleClient {
             }
             if (characteristic.uuid == BleProtocol.PAIR_CHAR_UUID) {
                 if (status == BluetoothGatt.GATT_SUCCESS) {
-                    val devName = runCatching { g.device.name }.getOrNull() ?: BleProtocol.DEVICE_NAME
-                    _state.value = ConnectionState.CONNECTED
-                    _statusMessage.value = "Paired & connected to $devName"
-                    HelmetAudioAlerts.playBleConnected()
-                    _lastPacket.value?.let { sendNavPacket(it) }
-                    appContext?.let { ctx ->
-                        sendObdConfig(ObdConfigStore.load(ctx))
-                    }
+                    completePostAuthSetup(g, pairedAuth = true)
                 } else {
                     _statusMessage.value = "Pairing token rejected — re-scan QR on espMoto"
                     userRequestedDisconnect = true
                     g.disconnect()
                 }
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onDescriptorWrite(
+            g: BluetoothGatt,
+            descriptor: BluetoothGattDescriptor,
+            status: Int
+        ) {
+            synchronized(gattLock) {
+                if (gatt !== g) return
+            }
+            if (descriptor.uuid == BleProtocol.CCCD_UUID &&
+                descriptor.characteristic.uuid == BleProtocol.OBD_PAIR_EVT_CHAR_UUID
+            ) {
+                cccdFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+                cccdFallbackRunnable = null
+                finalizeConnectedSession(g, pairedAuth = (pairChar != null))
+            }
+        }
+
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun onCharacteristicChanged(
+            g: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic
+        ) {
+            synchronized(gattLock) {
+                if (gatt !== g) return
+            }
+            if (characteristic.uuid == BleProtocol.OBD_PAIR_EVT_CHAR_UUID) {
+                @Suppress("DEPRECATION")
+                val value = characteristic.value ?: return
+                handleObdPairEvent(value)
+            }
+        }
+
+        override fun onCharacteristicChanged(
+            g: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray
+        ) {
+            synchronized(gattLock) {
+                if (gatt !== g) return
+            }
+            if (characteristic.uuid == BleProtocol.OBD_PAIR_EVT_CHAR_UUID) {
+                handleObdPairEvent(value)
             }
         }
     }
