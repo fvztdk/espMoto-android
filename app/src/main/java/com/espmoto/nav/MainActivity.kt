@@ -72,7 +72,9 @@ import com.espmoto.nav.ble.EspMotoBleClient
 import com.espmoto.nav.ble.ManeuverType
 import com.espmoto.nav.ble.NavFormatter
 import com.espmoto.nav.ble.PairedDevice
+import com.espmoto.nav.obd.BikePresetId
 import com.espmoto.nav.obd.ObdConfigStore
+import com.espmoto.nav.obd.ObdPresets
 import com.espmoto.nav.service.DeveloperPrefs
 import com.espmoto.nav.service.HelmetAudioAlerts
 import com.espmoto.nav.service.NavigationController
@@ -158,11 +160,24 @@ private fun EspMotoNavScreen(isFreshLaunch: Boolean) {
     val obdScanResults by EspMotoBleClient.obdScanResults.collectAsState()
     val isObdScanning by EspMotoBleClient.isObdScanning.collectAsState()
     val obdPairingSupported by EspMotoBleClient.obdPairingSupported.collectAsState()
+    val obdPidDiagnostics by EspMotoBleClient.obdPidDiagnostics.collectAsState()
+    val isObdMonitorActive by EspMotoBleClient.isObdMonitorActive.collectAsState()
     val navState by NavigationController.uiState.collectAsState()
     val obdProfile by ObdConfigStore.profile.collectAsState()
     val soundWarningsEnabled by HelmetAudioAlerts.soundEnabled.collectAsState()
     val devModeUnlocked by DeveloperPrefs.devModeUnlocked.collectAsState()
     val gpsSimulationEnabled by DeveloperPrefs.gpsSimulationEnabled.collectAsState()
+    val fordObdDebugEnabled by DeveloperPrefs.fordObdDebugEnabled.collectAsState()
+
+    fun revertDevPresetIfNeeded() {
+        if (ObdConfigStore.profile.value.presetId.isDevOnly) {
+            val fallback = ObdPresets.create(BikePresetId.EURO4_5_GENERIC)
+            ObdConfigStore.save(context, fallback)
+            if (EspMotoBleClient.state.value == EspMotoBleClient.ConnectionState.CONNECTED) {
+                EspMotoBleClient.sendObdConfig(fallback)
+            }
+        }
+    }
 
     var selectedTab by rememberSaveable { mutableStateOf(0) } // 0 = Nav, 1 = OBD Config, 2 = Configuration
     var configSubScreen by rememberSaveable { mutableStateOf(ConfigSubScreen.ROOT) }
@@ -174,6 +189,9 @@ private fun EspMotoNavScreen(isFreshLaunch: Boolean) {
         ObdConfigStore.load(context)
         HelmetAudioAlerts.load(context)
         DeveloperPrefs.load(context)
+        if (!(DeveloperPrefs.devModeUnlocked.value && DeveloperPrefs.fordObdDebugEnabled.value)) {
+            revertDevPresetIfNeeded()
+        }
         EspMotoBleClient.onAppForegrounded(context, isFreshLaunch = isFreshLaunch)
     }
 
@@ -373,6 +391,10 @@ private fun EspMotoNavScreen(isFreshLaunch: Boolean) {
                     bleConnected = connState == EspMotoBleClient.ConnectionState.CONNECTED,
                     obdAdapterStatus = obdAdapterStatus,
                     obdPairingSupported = obdPairingSupported,
+                    showDevCarDebug = devModeUnlocked && fordObdDebugEnabled,
+                    obdPidDiagnostics = obdPidDiagnostics,
+                    isObdMonitorActive = isObdMonitorActive,
+                    onToggleObdMonitor = { enabled -> EspMotoBleClient.setObdMonitorEnabled(enabled) },
                     onOpenObdPairing = {
                         selectedTab = 2
                         configSubScreen = ConfigSubScreen.OBD_CONNECTION
@@ -395,6 +417,7 @@ private fun EspMotoNavScreen(isFreshLaunch: Boolean) {
                     soundWarningsEnabled = soundWarningsEnabled,
                     devModeUnlocked = devModeUnlocked,
                     gpsSimulationEnabled = gpsSimulationEnabled,
+                    fordObdDebugEnabled = fordObdDebugEnabled,
                     appVersion = BuildConfig.VERSION_NAME,
                     onConnectClick = { requestBlePermissionsAndConnect() },
                     onDisconnectClick = { EspMotoBleClient.disconnect() },
@@ -429,11 +452,20 @@ private fun EspMotoNavScreen(isFreshLaunch: Boolean) {
                             NavigationController.stopNavigation(context)
                         }
                     },
+                    onToggleFordObdDebug = { enabled ->
+                        DeveloperPrefs.setFordObdDebugEnabled(context, enabled)
+                        if (!enabled) {
+                            EspMotoBleClient.setObdMonitorEnabled(false)
+                            revertDevPresetIfNeeded()
+                        }
+                    },
                     onHideDeveloperMode = {
                         if (navState.isSimulating) {
                             NavigationController.stopNavigation(context)
                         }
+                        EspMotoBleClient.setObdMonitorEnabled(false)
                         DeveloperPrefs.disableDeveloperMode(context)
+                        revertDevPresetIfNeeded()
                     }
                 )
             } else {

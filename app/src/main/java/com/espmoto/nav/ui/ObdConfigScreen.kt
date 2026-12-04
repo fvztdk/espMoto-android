@@ -38,9 +38,11 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import com.espmoto.nav.ble.EspMotoBleClient
 import com.espmoto.nav.ble.ObdAdapterStatus
 import com.espmoto.nav.ble.ObdLinkState
+import com.espmoto.nav.ble.ObdPidDiagStatus
 import com.espmoto.nav.obd.BikePresetId
 import com.espmoto.nav.obd.BikeProfile
 import com.espmoto.nav.obd.MetricId
@@ -71,6 +74,7 @@ private val TextSilver = Color(0xFFD0D4DC)
 private val TextMuted = Color(0xFF7A8396)
 private val StatusGreen = Color(0xFF00E676)
 private val StatusAmber = Color(0xFFFFB300)
+private val StatusRed = Color(0xFFFF1744)
 
 @Composable
 fun ObdConfigScreen(
@@ -78,12 +82,26 @@ fun ObdConfigScreen(
     bleConnected: Boolean,
     obdAdapterStatus: ObdAdapterStatus,
     obdPairingSupported: Boolean,
+    showDevCarDebug: Boolean,
+    obdPidDiagnostics: List<ObdPidDiagStatus>,
+    isObdMonitorActive: Boolean,
+    onToggleObdMonitor: (Boolean) -> Unit,
     onOpenObdPairing: () -> Unit,
     onProfileChange: (BikeProfile) -> Unit
 ) {
     val context = LocalContext.current
     var syncStatus by remember { mutableStateOf<String?>(null) }
     var editingIndex by remember { mutableStateOf<Int?>(null) }
+
+    val latestMonitorActive by rememberUpdatedState(isObdMonitorActive)
+    val latestToggleMonitor by rememberUpdatedState(onToggleObdMonitor)
+    DisposableEffect(Unit) {
+        onDispose {
+            if (latestMonitorActive) {
+                latestToggleMonitor(false)
+            }
+        }
+    }
 
     fun updateAndSave(next: BikeProfile) {
         ObdConfigStore.save(context, next)
@@ -220,6 +238,163 @@ fun ObdConfigScreen(
             }
         }
 
+        // 1c. Live OBD PID Monitor (Developer Mode)
+        if (showDevCarDebug) {
+            item {
+                val monitorReady =
+                    bleConnected && obdPairingSupported && obdAdapterStatus.state == ObdLinkState.READY
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = SurfaceDark,
+                    border = BorderStroke(1.dp, StatusAmber.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "LIVE OBD PID MONITOR (DEV)",
+                                    color = StatusAmber,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.7.sp
+                                )
+                                Text(
+                                    text = "Read-only diagnostics — works with both Ford and motorcycle presets",
+                                    color = TextMuted,
+                                    fontSize = 11.sp
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(8.dp))
+
+                            Button(
+                                onClick = { onToggleObdMonitor(!isObdMonitorActive) },
+                                enabled = monitorReady,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isObdMonitorActive) StatusRed else StatusAmber,
+                                    contentColor = if (isObdMonitorActive) Color.White else BgDark
+                                ),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = if (isObdMonitorActive) "Stop Monitor" else "Start Monitor",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        if (!monitorReady) {
+                            Text(
+                                text = "Connect ESP32 & pair OBD adapter (READY) to inspect live PIDs",
+                                color = TextMuted,
+                                fontSize = 11.sp
+                            )
+                        } else if (isObdMonitorActive) {
+                            if (obdPidDiagnostics.isEmpty()) {
+                                Text(
+                                    text = "Waiting for next OBD polling cycle...",
+                                    color = TextMuted,
+                                    fontSize = 11.sp
+                                )
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    obdPidDiagnostics.forEach { diag ->
+                                        val pillLabel: String
+                                        val pillColor: Color
+                                        when {
+                                            diag.ok -> {
+                                                pillLabel = "OK"
+                                                pillColor = StatusGreen
+                                            }
+                                            diag.failCount >= 3 -> {
+                                                pillLabel = "BACKOFF"
+                                                pillColor = StatusAmber
+                                            }
+                                            else -> {
+                                                pillLabel = "FAIL (${diag.failCount})"
+                                                pillColor = StatusRed
+                                            }
+                                        }
+
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = BgDark,
+                                            border = BorderStroke(1.dp, SurfaceBorder),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .background(
+                                                            color = pillColor.copy(alpha = 0.16f),
+                                                            shape = RoundedCornerShape(4.dp)
+                                                        )
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = pillLabel,
+                                                        color = pillColor,
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "${diag.metric.displayName} • ${diag.reqHex}",
+                                                        color = TextSilver,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (diag.lastRawHex.isNotBlank()) {
+                                                        Text(
+                                                            text = diag.lastRawHex,
+                                                            color = TextMuted,
+                                                            fontSize = 10.sp,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+
+                                                Text(
+                                                    text = diag.valueStr,
+                                                    color = Color.White,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // 2. Bike Presets & Protocol
         item {
             Surface(
@@ -244,26 +419,29 @@ fun ObdConfigScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        BikePresetId.entries.forEach { preset ->
-                            val selected = profile.presetId == preset
-                            FilterChip(
-                                selected = selected,
-                                onClick = { updateAndSave(ObdPresets.create(preset)) },
-                                label = { Text(preset.title, fontSize = 11.sp) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = EspMotoOrange.copy(alpha = 0.22f),
-                                    selectedLabelColor = EspMotoOrange,
-                                    containerColor = BgDark,
-                                    labelColor = TextSilver
-                                ),
-                                border = FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
+                        BikePresetId.entries
+                            .filter { !it.isDevOnly || showDevCarDebug }
+                            .forEach { preset ->
+                                val selected = profile.presetId == preset
+                                val accentColor = if (preset.isDevOnly) StatusAmber else EspMotoOrange
+                                FilterChip(
                                     selected = selected,
-                                    borderColor = SurfaceBorder,
-                                    selectedBorderColor = EspMotoOrange
+                                    onClick = { updateAndSave(ObdPresets.create(preset)) },
+                                    label = { Text(preset.title, fontSize = 11.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = accentColor.copy(alpha = 0.22f),
+                                        selectedLabelColor = accentColor,
+                                        containerColor = if (preset.isDevOnly) StatusAmber.copy(alpha = 0.08f) else BgDark,
+                                        labelColor = if (preset.isDevOnly) StatusAmber else TextSilver
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = selected,
+                                        borderColor = if (preset.isDevOnly) StatusAmber.copy(alpha = 0.55f) else SurfaceBorder,
+                                        selectedBorderColor = accentColor
+                                    )
                                 )
-                            )
-                        }
+                            }
                     }
 
                     Text(
