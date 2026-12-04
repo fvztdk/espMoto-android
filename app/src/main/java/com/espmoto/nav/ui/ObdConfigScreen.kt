@@ -13,10 +13,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -42,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +53,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.espmoto.nav.ble.EspMotoBleClient
+import com.espmoto.nav.ble.ObdAdapterStatus
+import com.espmoto.nav.ble.ObdLinkState
 import com.espmoto.nav.obd.BikePresetId
 import com.espmoto.nav.obd.BikeProfile
 import com.espmoto.nav.obd.MetricId
@@ -71,6 +76,9 @@ private val StatusAmber = Color(0xFFFFB300)
 fun ObdConfigScreen(
     profile: BikeProfile,
     bleConnected: Boolean,
+    obdAdapterStatus: ObdAdapterStatus,
+    obdPairingSupported: Boolean,
+    onOpenObdPairing: () -> Unit,
     onProfileChange: (BikeProfile) -> Unit
 ) {
     val context = LocalContext.current
@@ -145,6 +153,73 @@ fun ObdConfigScreen(
             }
         }
 
+        // 1b. OBD Adapter Status Bar
+        item {
+            val dotColor = obdStatusDotColor(bleConnected, obdPairingSupported, obdAdapterStatus)
+            val adapterName = obdAdapterStatus.name.ifBlank { obdAdapterStatus.mac }.ifBlank { "OBD Adapter" }
+            val barSummary = when {
+                !bleConnected -> "Connect ESP32 to pair OBD"
+                !obdPairingSupported -> "Update ESP32 firmware for OBD pairing"
+                else -> when (obdAdapterStatus.state) {
+                    ObdLinkState.UNPAIRED -> "No OBD adapter paired • Tap to pair"
+                    ObdLinkState.SCANNING -> "OBD Scanning..."
+                    ObdLinkState.CONNECTING -> "OBD Connecting..."
+                    ObdLinkState.BONDING -> "OBD Bonding..."
+                    ObdLinkState.DISCOVERING -> "OBD Discovering services..."
+                    ObdLinkState.INIT_ELM -> "OBD Initializing ELM327..."
+                    ObdLinkState.BACKOFF -> "OBD Waiting to retry..."
+                    ObdLinkState.ERROR -> "OBD Error • Tap to check"
+                    ObdLinkState.READY -> buildString {
+                        append("OBD Ready • ")
+                        append(adapterName)
+                        if (obdAdapterStatus.voltage.isNotBlank()) {
+                            append(" • ")
+                            append(obdAdapterStatus.voltage)
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = SurfaceDark,
+                border = BorderStroke(1.dp, SurfaceBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenObdPairing)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                    Text(
+                        text = barSummary,
+                        color = TextSilver,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "›",
+                        color = TextMuted,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
         // 2. Bike Presets & Protocol
         item {
             Surface(
@@ -200,16 +275,6 @@ fun ObdConfigScreen(
                     ProtocolDropdown(
                         selected = profile.protocol,
                         onSelected = { proto -> updateAndSave(profile.copy(protocol = proto)) }
-                    )
-
-                    OutlinedTextField(
-                        value = profile.elmDeviceFilter,
-                        onValueChange = { filter -> updateAndSave(profile.copy(elmDeviceFilter = filter)) },
-                        label = { Text("ELM327 BLE Name Filter (optional)", fontSize = 11.sp) },
-                        placeholder = { Text("e.g. OBDLink, Vgate, Veepeak (blank = auto)", fontSize = 12.sp) },
-                        singleLine = true,
-                        colors = darkFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
                     )
 
                     Surface(
