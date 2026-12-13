@@ -125,6 +125,7 @@ enum class BikePresetId(val title: String, val subtitle: String, val isDevOnly: 
     EURO4_5_GENERIC("Euro 4/5+ OBD-II", "Standard Service 01 (Honda, Yamaha, H-D CAN)"),
     HARLEY_J1850("Harley J1850 VPW", "Pre-2014 Sportster/Dyna (ATSP2)"),
     HARLEY_HDLAN("Harley HDLAN CAN", "2014+ H-D CAN / UDS Service 22"),
+    HONDA_EURO4_KLINE("Honda Euro 4 (K-Line)", "Rebel 500 / 4-pin DLC • KWP2000 Fast (ATSP5)"),
     HONDA_EURO5("Honda Euro 5+", "Red 6-pin CAN + UDS Service 22"),
     YAMAHA_EURO5("Yamaha Euro 5+", "Red 6-pin CAN + UDS Service 22"),
     FORD_TOURNEO_COURIER_2019(
@@ -276,6 +277,27 @@ object ObdPresets {
                 bottomCenterSlot = MetricId.OIL_PRESSURE
             ),
             params = standardService01Params() + manufacturerExtras("7E0")
+        )
+
+        BikePresetId.HONDA_EURO4_KLINE -> BikeProfile(
+            presetId = preset,
+            protocol = ObdProtocol.ISO_14230_KWP_FAST,
+            display = ObdDisplayConfig(
+                maxRpm = 9000,
+                redlineRpm = 8500,
+                centerSlot = MetricId.SPEED,
+                bottomLeftSlot = MetricId.COOLANT_TEMP,
+                bottomRightSlot = MetricId.VOLTAGE,
+                bottomCenterSlot = MetricId.NONE
+            ),
+            params = listOf(
+                ObdParamConfig(MetricId.RPM, true, "010C", byteLength = 2, mul = 1, div = 4),
+                ObdParamConfig(MetricId.SPEED, true, "010D", byteLength = 1, mul = 1, div = 1),
+                ObdParamConfig(MetricId.COOLANT_TEMP, true, "0105", byteLength = 1, mul = 1, div = 1, add = -40),
+                ObdParamConfig(MetricId.VOLTAGE, true, "0142", byteLength = 2, mul = 1, div = 1000),
+                ObdParamConfig(MetricId.THROTTLE, false, "0111", byteLength = 1, mul = 100, div = 255),
+                ObdParamConfig(MetricId.INTAKE_TEMP, false, "010F", byteLength = 1, mul = 1, div = 1, add = -40)
+            )
         )
 
         BikePresetId.HONDA_EURO5 -> BikeProfile(

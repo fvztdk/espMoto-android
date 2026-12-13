@@ -50,8 +50,13 @@ data class ObdAdapterStatus(
     val isPaired: Boolean
         get() = mac.isNotBlank() && state != ObdLinkState.UNPAIRED
 
+    val isWaitingForEcu: Boolean
+        get() = state == ObdLinkState.READY && lastError.equals("ECU_WAIT", ignoreCase = true)
+
     fun friendlyError(): String? = when (lastError.trim().uppercase(Locale.US)) {
         "" -> null
+        "ECU_WAIT" ->
+            "Adapter connected — waiting for bike ignition / ECU to wake up."
         "CONNECT_FAILED" ->
             "Could not connect to OBD adapter. Turn bike ignition ON and make sure the adapter is plugged in and within range."
         "AUTH_FAILED" ->

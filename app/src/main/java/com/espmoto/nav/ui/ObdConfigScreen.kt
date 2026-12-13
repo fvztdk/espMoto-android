@@ -187,12 +187,16 @@ fun ObdConfigScreen(
                     ObdLinkState.INIT_ELM -> "OBD Initializing ELM327..."
                     ObdLinkState.BACKOFF -> "OBD Waiting to retry..."
                     ObdLinkState.ERROR -> "OBD Error • Tap to check"
-                    ObdLinkState.READY -> buildString {
-                        append("OBD Ready • ")
-                        append(adapterName)
-                        if (obdAdapterStatus.voltage.isNotBlank()) {
-                            append(" • ")
-                            append(obdAdapterStatus.voltage)
+                    ObdLinkState.READY -> if (obdAdapterStatus.isWaitingForEcu) {
+                        "OBD Adapter OK • Waiting for ignition..."
+                    } else {
+                        buildString {
+                            append("OBD Ready • ")
+                            append(adapterName)
+                            if (obdAdapterStatus.voltage.isNotBlank()) {
+                                append(" • ")
+                                append(obdAdapterStatus.voltage)
+                            }
                         }
                     }
                 }

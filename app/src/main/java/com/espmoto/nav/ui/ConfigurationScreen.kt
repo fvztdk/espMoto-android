@@ -1066,7 +1066,7 @@ internal fun obdStatusDotColor(
     if (!espConnected) return TextMuted
     if (!obdPairingSupported) return StatusAmber
     return when (status.state) {
-        ObdLinkState.READY -> StatusGreen
+        ObdLinkState.READY -> if (status.isWaitingForEcu) StatusAmber else StatusGreen
         ObdLinkState.ERROR -> StatusRed
         ObdLinkState.SCANNING,
         ObdLinkState.CONNECTING,
@@ -1095,7 +1095,9 @@ internal fun obdConciseSummary(
         ObdLinkState.INIT_ELM -> "Initializing ELM327..."
         ObdLinkState.BACKOFF -> "Waiting to retry..."
         ObdLinkState.ERROR -> "Error • ${status.lastError.ifBlank { "Tap for details" }}"
-        ObdLinkState.READY -> {
+        ObdLinkState.READY -> if (status.isWaitingForEcu) {
+            "Waiting for bike ignition / ECU..."
+        } else {
             val voltSuffix = if (status.voltage.isNotBlank()) " (${status.voltage})" else ""
             "Ready • $adapterName$voltSuffix"
         }
@@ -1133,7 +1135,7 @@ private fun ObdConnectionSubScreen(
             ObdLinkState.BONDING -> "Bonding / Authenticating..."
             ObdLinkState.DISCOVERING -> "Discovering UART Services..."
             ObdLinkState.INIT_ELM -> "Initializing ELM327..."
-            ObdLinkState.READY -> "Ready"
+            ObdLinkState.READY -> if (obdAdapterStatus.isWaitingForEcu) "Waiting for Ignition / ECU..." else "Ready"
             ObdLinkState.BACKOFF -> "Waiting to Retry..."
             ObdLinkState.ERROR -> "Connection Error"
         }
