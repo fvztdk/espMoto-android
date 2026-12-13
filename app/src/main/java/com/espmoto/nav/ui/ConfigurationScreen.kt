@@ -78,6 +78,7 @@ fun ConfigurationScreen(
     soundWarningsEnabled: Boolean,
     devModeUnlocked: Boolean,
     gpsSimulationEnabled: Boolean,
+    fordObdDebugEnabled: Boolean,
     appVersion: String,
     onConnectClick: () -> Unit,
     onDisconnectClick: () -> Unit,
@@ -94,6 +95,7 @@ fun ConfigurationScreen(
     onTestSound: () -> Unit,
     onUnlockDeveloperMode: () -> Unit,
     onToggleGpsSimulation: (Boolean) -> Unit,
+    onToggleFordObdDebug: (Boolean) -> Unit,
     onHideDeveloperMode: () -> Unit
 ) {
     when (subScreen) {
@@ -106,6 +108,7 @@ fun ConfigurationScreen(
             soundWarningsEnabled = soundWarningsEnabled,
             devModeUnlocked = devModeUnlocked,
             gpsSimulationEnabled = gpsSimulationEnabled,
+            fordObdDebugEnabled = fordObdDebugEnabled,
             appVersion = appVersion,
             onOpenEsp32Connection = { onOpenSubScreen(ConfigSubScreen.ESP32_CONNECTION) },
             onOpenObdConnection = { onOpenSubScreen(ConfigSubScreen.OBD_CONNECTION) },
@@ -113,6 +116,7 @@ fun ConfigurationScreen(
             onTestSound = onTestSound,
             onUnlockDeveloperMode = onUnlockDeveloperMode,
             onToggleGpsSimulation = onToggleGpsSimulation,
+            onToggleFordObdDebug = onToggleFordObdDebug,
             onHideDeveloperMode = onHideDeveloperMode
         )
 
@@ -158,6 +162,7 @@ private fun ConfigurationRootContent(
     soundWarningsEnabled: Boolean,
     devModeUnlocked: Boolean,
     gpsSimulationEnabled: Boolean,
+    fordObdDebugEnabled: Boolean,
     appVersion: String,
     onOpenEsp32Connection: () -> Unit,
     onOpenObdConnection: () -> Unit,
@@ -165,6 +170,7 @@ private fun ConfigurationRootContent(
     onTestSound: () -> Unit,
     onUnlockDeveloperMode: () -> Unit,
     onToggleGpsSimulation: (Boolean) -> Unit,
+    onToggleFordObdDebug: (Boolean) -> Unit,
     onHideDeveloperMode: () -> Unit
 ) {
     var versionTapCount by remember { mutableIntStateOf(0) }
@@ -501,6 +507,42 @@ private fun ConfigurationRootContent(
                             Switch(
                                 checked = gpsSimulationEnabled,
                                 onCheckedChange = onToggleGpsSimulation,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = EspMotoOrange,
+                                    uncheckedTrackColor = SurfaceBorder
+                                )
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Ford Tourneo Courier (2019) OBD Debug",
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (fordObdDebugEnabled) {
+                                        "ACTIVE • Shows Ford Tourneo '19 (1.0 EcoBoost) preset & Live OBD PID Monitor in OBD Config"
+                                    } else {
+                                        "OFF • Unlocks 2019 Ford Tourneo Courier (1.0 EcoBoost) preset & read-only Live OBD PID Monitor for in-car debugging"
+                                    },
+                                    color = if (fordObdDebugEnabled) StatusGreen else TextMuted,
+                                    fontSize = 11.sp
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(8.dp))
+
+                            Switch(
+                                checked = fordObdDebugEnabled,
+                                onCheckedChange = onToggleFordObdDebug,
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = Color.White,
                                     checkedTrackColor = EspMotoOrange,

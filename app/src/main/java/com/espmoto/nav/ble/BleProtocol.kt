@@ -1,5 +1,6 @@
 package com.espmoto.nav.ble
 
+import com.espmoto.nav.obd.MetricId
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -74,11 +75,21 @@ data class ScannedObdDevice(
     val name: String
 )
 
+data class ObdPidDiagStatus(
+    val metric: MetricId,
+    val reqHex: String,
+    val ok: Boolean,
+    val valueStr: String,
+    val failCount: Int,
+    val lastRawHex: String
+)
+
 sealed class ObdPairingEvent {
     data class Status(val status: ObdAdapterStatus) : ObdPairingEvent()
     data class Device(val device: ScannedObdDevice) : ObdPairingEvent()
     data object ScanStart : ObdPairingEvent()
     data class ScanDone(val count: Int) : ObdPairingEvent()
+    data class PidDiag(val diag: ObdPidDiagStatus) : ObdPairingEvent()
 }
 
 object ObdPairingCodec {
@@ -119,6 +130,9 @@ object ObdPairingCodec {
 
     fun encodeStatus(): ByteArray =
         "STATUS".toByteArray(Charsets.UTF_8)
+
+    fun encodeMonitor(enabled: Boolean): ByteArray =
+        (if (enabled) "MON|1" else "MON|0").toByteArray(Charsets.UTF_8)
 
     fun parseEvent(raw: ByteArray): ObdPairingEvent? =
         parseEvent(raw.toString(Charsets.UTF_8))
@@ -168,6 +182,21 @@ object ObdPairingCodec {
                     )
                     else -> null
                 }
+            }
+            "P" -> {
+                if (parts.size < 7) return null
+                val metric = parts[1].trim().toIntOrNull()?.let { MetricId.fromId(it) } ?: return null
+                if (metric == MetricId.NONE) return null
+                ObdPairingEvent.PidDiag(
+                    ObdPidDiagStatus(
+                        metric = metric,
+                        reqHex = parts[2].trim(),
+                        ok = (parts[3].trim() == "1"),
+                        valueStr = parts[4].trim().ifEmpty { "--" },
+                        failCount = parts[5].trim().toIntOrNull() ?: 0,
+                        lastRawHex = parts[6].trim()
+                    )
+                )
             }
             else -> null
         }

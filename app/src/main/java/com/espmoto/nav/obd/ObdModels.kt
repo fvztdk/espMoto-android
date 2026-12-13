@@ -121,12 +121,17 @@ data class ObdDisplayConfig(
     val bottomCenterSlot: MetricId = MetricId.NONE
 )
 
-enum class BikePresetId(val title: String, val subtitle: String) {
+enum class BikePresetId(val title: String, val subtitle: String, val isDevOnly: Boolean = false) {
     EURO4_5_GENERIC("Euro 4/5+ OBD-II", "Standard Service 01 (Honda, Yamaha, H-D CAN)"),
     HARLEY_J1850("Harley J1850 VPW", "Pre-2014 Sportster/Dyna (ATSP2)"),
     HARLEY_HDLAN("Harley HDLAN CAN", "2014+ H-D CAN / UDS Service 22"),
     HONDA_EURO5("Honda Euro 5+", "Red 6-pin CAN + UDS Service 22"),
     YAMAHA_EURO5("Yamaha Euro 5+", "Red 6-pin CAN + UDS Service 22"),
+    FORD_TOURNEO_COURIER_2019(
+        "Ford Tourneo '19 (Dev)",
+        "2019 1.0 EcoBoost • HS-CAN 500k (ATSP6 / 7E0)",
+        isDevOnly = true
+    ),
     CUSTOM("Custom Bike", "Manual protocol & PID table")
 }
 
@@ -299,6 +304,29 @@ object ObdPresets {
                 bottomCenterSlot = MetricId.THROTTLE
             ),
             params = standardService01Params(enableIntake = true) + manufacturerExtras("7E0")
+        )
+
+        BikePresetId.FORD_TOURNEO_COURIER_2019 -> BikeProfile(
+            presetId = preset,
+            protocol = ObdProtocol.ISO_15765_11_500,
+            display = ObdDisplayConfig(
+                maxRpm = 7000,
+                redlineRpm = 6200,
+                centerSlot = MetricId.SPEED,
+                bottomLeftSlot = MetricId.COOLANT_TEMP,
+                bottomRightSlot = MetricId.VOLTAGE,
+                bottomCenterSlot = MetricId.THROTTLE
+            ),
+            params = listOf(
+                ObdParamConfig(MetricId.RPM, true, "010C", header = "7E0", byteLength = 2, mul = 1, div = 4),
+                ObdParamConfig(MetricId.SPEED, true, "010D", header = "7E0", byteLength = 1, mul = 1, div = 1),
+                ObdParamConfig(MetricId.COOLANT_TEMP, true, "0105", header = "7E0", byteLength = 1, mul = 1, div = 1, add = -40),
+                ObdParamConfig(MetricId.THROTTLE, true, "0111", header = "7E0", byteLength = 1, mul = 100, div = 255),
+                ObdParamConfig(MetricId.INTAKE_TEMP, true, "010F", header = "7E0", byteLength = 1, mul = 1, div = 1, add = -40),
+                ObdParamConfig(MetricId.VOLTAGE, true, "0142", header = "7E0", byteLength = 2, mul = 1, div = 1000),
+                ObdParamConfig(MetricId.GEAR, false, "221E12", header = "7E0", byteLength = 1, mul = 1, div = 1),
+                ObdParamConfig(MetricId.OIL_PRESSURE, false, "220F7B", header = "7E0", byteLength = 2, mul = 1, div = 100)
+            )
         )
 
         BikePresetId.CUSTOM -> BikeProfile(

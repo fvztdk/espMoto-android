@@ -78,6 +78,12 @@ object EspMotoBleClient {
     private val _obdPairingSupported = MutableStateFlow(false)
     val obdPairingSupported: StateFlow<Boolean> = _obdPairingSupported
 
+    private val _obdPidDiagnostics = MutableStateFlow<List<ObdPidDiagStatus>>(emptyList())
+    val obdPidDiagnostics: StateFlow<List<ObdPidDiagStatus>> = _obdPidDiagnostics
+
+    private val _isObdMonitorActive = MutableStateFlow(false)
+    val isObdMonitorActive: StateFlow<Boolean> = _isObdMonitorActive
+
     private var gatt: BluetoothGatt? = null
     private var navChar: BluetoothGattCharacteristic? = null
     private var obdConfigChar: BluetoothGattCharacteristic? = null
@@ -666,6 +672,8 @@ object EspMotoBleClient {
         _obdPairingSupported.value = false
         _isObdScanning.value = false
         _obdScanResults.value = emptyList()
+        _isObdMonitorActive.value = false
+        _obdPidDiagnostics.value = emptyList()
         negotiatedMtu = 23
     }
 
@@ -741,6 +749,9 @@ object EspMotoBleClient {
         val bytes = (wireJson + "\n").toByteArray(Charsets.UTF_8)
         val chunkSize = (negotiatedMtu - 3).coerceIn(20, 480)
 
+        if (_isObdMonitorActive.value) {
+            _obdPidDiagnostics.value = emptyList()
+        }
         scope.launch {
             gattWriteMutex.withLock {
                 var offset = 0
@@ -812,11 +823,30 @@ object EspMotoBleClient {
     fun requestObdStatus(): Boolean =
         sendObdPairControl(ObdPairingCodec.encodeStatus())
 
+    fun setObdMonitorEnabled(enabled: Boolean): Boolean {
+        if (!enabled) {
+            _isObdMonitorActive.value = false
+            return sendObdPairControl(ObdPairingCodec.encodeMonitor(false))
+        }
+        val sent = sendObdPairControl(ObdPairingCodec.encodeMonitor(true))
+        _isObdMonitorActive.value = sent
+        if (sent) {
+            _obdPidDiagnostics.value = emptyList()
+        }
+        return sent
+    }
+
     private fun handleObdPairEvent(bytes: ByteArray) {
         when (val event = ObdPairingCodec.parseEvent(bytes)) {
             is ObdPairingEvent.Status -> {
                 _obdAdapterStatus.value = event.status
                 _isObdScanning.value = (event.status.state == ObdLinkState.SCANNING)
+                if (event.status.state != ObdLinkState.READY) {
+                    _obdPidDiagnostics.value = emptyList()
+                }
+                if (event.status.state == ObdLinkState.UNPAIRED) {
+                    _isObdMonitorActive.value = false
+                }
             }
             is ObdPairingEvent.Device -> {
                 val macKey = event.device.mac.uppercase(Locale.US)
@@ -834,6 +864,11 @@ object EspMotoBleClient {
             }
             is ObdPairingEvent.ScanDone -> {
                 _isObdScanning.value = false
+            }
+            is ObdPairingEvent.PidDiag -> {
+                val updated = (_obdPidDiagnostics.value.filterNot { it.metric.id == event.diag.metric.id } + event.diag)
+                    .sortedBy { it.metric.id }
+                _obdPidDiagnostics.value = updated
             }
             null -> Unit
         }
